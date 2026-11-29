@@ -1813,7 +1813,7 @@ public partial class Container : IContainer
             var lastDefaultKey = LastDefaultKey == null ? DefaultKey.Value : LastDefaultKey.Next();
             var keyFac0 = new KV<object, Factory>(lastDefaultKey, oldFactory);
             var keyFac1 = new KV<object, Factory>(lastDefaultKey = lastDefaultKey.Next(), newFactory);
-            return new FactoriesEntry(lastDefaultKey, Factories.Append(new[] { keyFac0, keyFac1 }));
+            return new FactoriesEntry(lastDefaultKey, Factories.Append(keyFac0, keyFac1));
         }
 
         // todo: @perf
@@ -6616,6 +6616,10 @@ public sealed class Rules
     public Rules WithDynamicRegistrations(params DynamicRegistrationProvider[] rules) =>
         WithDynamicRegistrations(DefaultDynamicRegistrationFlags, rules);
 
+    /// <summary>Returns the new rules with the passed dynamic registration rules appended.</summary>
+    public Rules WithDynamicRegistrations(params ReadOnlySpan<DynamicRegistrationProvider> rules) =>
+        WithDynamicRegistrations(DefaultDynamicRegistrationFlags, rules);
+
     /// <summary>Only services and no decorators as it will greatly affect the performance,
     /// calling the provider for every resolved service</summary>
     public static readonly DynamicRegistrationFlags DefaultDynamicRegistrationFlags = DryIoc.DynamicRegistrationFlags.Service;
@@ -6627,11 +6631,21 @@ public sealed class Rules
 
     /// <summary>Returns the new rules with the passed dynamic registration rules appended.
     /// The rules applied only when no normal registrations found!</summary>
+    public Rules WithDynamicRegistrationsAsFallback(params ReadOnlySpan<DynamicRegistrationProvider> rules) =>
+        WithDynamicRegistrations(DefaultDynamicRegistrationFlags | DryIoc.DynamicRegistrationFlags.AsFallback, rules);
+
+    /// <summary>Returns the new rules with the passed dynamic registration rules appended.
+    /// The rules applied only when no normal registrations found!</summary>
     public Rules WithDynamicRegistrations(DynamicRegistrationFlags flags, params DynamicRegistrationProvider[] rules)
+        => WithDynamicRegistrations(flags, rules.AsSpan());
+
+    /// <summary>Returns the new rules with the passed dynamic registration rules appended.
+    /// The rules applied only when no normal registrations found!</summary>
+    public Rules WithDynamicRegistrations(DynamicRegistrationFlags flags, params ReadOnlySpan<DynamicRegistrationProvider> rules)
     {
         var newRules = Clone();
         newRules.DynamicRegistrationProviders = DynamicRegistrationProviders.Append(rules);
-        newRules.DynamicRegistrationFlags = WithDynamicRegistrationProviderFlags(rules?.Length ?? 0, flags);
+        newRules.DynamicRegistrationFlags = WithDynamicRegistrationProviderFlags(rules.Length, flags);
         return newRules;
     }
 
@@ -6654,6 +6668,11 @@ public sealed class Rules
     public Rules WithDynamicRegistrationsAsFallback(DynamicRegistrationFlags flags, params DynamicRegistrationProvider[] rules) =>
         WithDynamicRegistrations(flags | DryIoc.DynamicRegistrationFlags.AsFallback, rules);
 
+    /// <summary>Returns the new rules with the passed dynamic registration rules appended.
+    /// The rules applied only when no normal registrations found!</summary>
+    public Rules WithDynamicRegistrationsAsFallback(DynamicRegistrationFlags flags, params ReadOnlySpan<DynamicRegistrationProvider> rules) =>
+        WithDynamicRegistrations(flags | DryIoc.DynamicRegistrationFlags.AsFallback, rules);
+
     /// <summary>Defines delegate to return factory for request not resolved by registered factories or prior rules.
     /// Applied in specified array order until return not null <see cref="Factory"/>.</summary>
     public delegate Factory UnknownServiceResolver(Request request);
@@ -6663,6 +6682,10 @@ public sealed class Rules
 
     /// <summary>Appends resolver to current unknown service resolvers.</summary>
     public Rules WithUnknownServiceResolvers(params UnknownServiceResolver[] rules)
+        => WithUnknownServiceResolvers(rules.AsSpan());
+
+    /// <summary>Appends resolver to current unknown service resolvers.</summary>
+    public Rules WithUnknownServiceResolvers(params ReadOnlySpan<UnknownServiceResolver> rules)
     {
         var newRules = Clone();
         newRules.UnknownServiceResolvers = UnknownServiceResolvers.Append(rules);

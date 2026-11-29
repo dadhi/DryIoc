@@ -325,6 +325,29 @@ public static class ArrayTools
         return result;
     }
 
+    public static T[] Append<T>(this T[] source, params ReadOnlySpan<T> added)
+    {
+        if (added.Length == 0)
+            return source;
+        if (source == null || source.Length == 0)
+        {
+            var result = new T[added.Length];
+            added.CopyTo(result);
+            return result;
+        }
+        var sourceCount = source.Length;
+        var addedCount = added.Length;
+        var result = new T[sourceCount + addedCount];
+        if (sourceCount < 6)
+            for (var i = 0; i < sourceCount; ++i)
+                result[i] = source[i];
+        else
+            Array.Copy(source, 0, result, 0, sourceCount);
+        for (var i = 0; i < addedCount; ++i)
+            result[sourceCount + i] = added[i];
+        return result;
+    }
+
     /// <summary>Performant concat of enumerables in case of arrays. But performance will degrade if you use Concat().Where().</summary>
     public static T[] Append<T>(this IEnumerable<T> source, IEnumerable<T> other) =>
         source.ToArrayOrSelf().Append(other.ToArrayOrSelf());
@@ -379,6 +402,21 @@ public static class ArrayTools
                 result[sourceCount + i] = added[i];
         else
             Array.Copy(added, 0, result, sourceCount, addedCount);
+        return result;
+    }
+
+    public static T[] AppendNonEmpty<T>(this T[] source, params ReadOnlySpan<T> added)
+    {
+        var sourceCount = source.Length;
+        var addedCount = added.Length;
+        var result = new T[sourceCount + addedCount];
+        if (sourceCount < 6)
+            for (var i = 0; i < sourceCount; ++i)
+                result[i] = source[i];
+        else
+            Array.Copy(source, 0, result, 0, sourceCount);
+        for (var i = 0; i < addedCount; ++i)
+            result[sourceCount + i] = added[i];
         return result;
     }
 
