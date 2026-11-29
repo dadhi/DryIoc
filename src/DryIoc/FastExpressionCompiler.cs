@@ -6807,7 +6807,7 @@ namespace DryIoc.FastExpressionCompiler
 #endif
     }
 
-    /// <summary>Reflecting the internal methods to access the more performant for defining the local variable</summary>
+    /// <summary>Accesses internal ILGenerator members to define locals without allocating LocalBuilder.</summary>
     [RequiresUnreferencedCode(Trimming.Message)]
     public static class ILGeneratorHacks
     {
@@ -6840,8 +6840,28 @@ namespace DryIoc.FastExpressionCompiler
 
         internal static int PostInc(ref int i) => i++;
 
+#if NET10_0_OR_GREATER
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_localSignature")]
+        private static extern ref SignatureHelper GetLocalSignature(
+            [UnsafeAccessorType("System.Reflection.Emit.RuntimeILGenerator")] object il);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_localCount")]
+        private static extern ref int GetLocalCount(
+            [UnsafeAccessorType("System.Reflection.Emit.RuntimeILGenerator")] object il);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddArgument")]
+        private static extern void AddArgument(SignatureHelper signature, Type argument, bool pinned);
+#endif
+
         static ILGeneratorHacks()
         {
+#if NET10_0_OR_GREATER
+            _getNextLocalVarIndex = (il, t) =>
+            {
+                AddArgument(GetLocalSignature(il), t, pinned: false);
+                return PostInc(ref GetLocalCount(il));
+            };
+#else
             // the default allocatee method
             _getNextLocalVarIndex = (i, t) => i.DeclareLocal(t).LocalIndex;
 
@@ -6894,6 +6914,7 @@ namespace DryIoc.FastExpressionCompiler
 
             _getNextLocalVarIndex = (Func<ILGenerator, Type, int>)efficientMethod.CreateDelegate(
                 typeof(Func<ILGenerator, Type, int>), ExpressionCompiler.EmptyArrayClosure);
+#endif
 
             // todo: @perf do batch Emit by manually calling `EnsureCapacity` once then `InternalEmit` multiple times
             // todo: @perf Replace the `Emit(opcode, int)` with the more specialized `Emit(opcode)`, `Emit(opcode, byte)` or `Emit(opcode, short)` 
