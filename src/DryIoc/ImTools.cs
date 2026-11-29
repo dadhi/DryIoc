@@ -331,9 +331,9 @@ public static class ArrayTools
             return source;
         if (source == null || source.Length == 0)
         {
-            var result = new T[added.Length];
-            added.CopyTo(result);
-            return result;
+            var copy = new T[added.Length];
+            added.CopyTo(copy);
+            return copy;
         }
         var sourceCount = source.Length;
         var addedCount = added.Length;

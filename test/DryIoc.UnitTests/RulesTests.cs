@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using DryIoc.ImTools;
 using DryIoc.UnitTests.CUT;
 using NUnit.Framework;
 using static DryIoc.FastExpressionCompiler.LightExpression.Expression;
@@ -56,7 +57,28 @@ namespace DryIoc.UnitTests
             If_IfAlreadyRegistered_per_Container_affects_RegisterMany_as_expected();
             Can_specify_to_capture_stack_trace_and_display_it_disposed_exception();
             DisposedContainer_error_message_should_include_tip_how_to_enable_stack_trace();
-            return 42;
+            Span_params_should_append_without_changing_rules();
+            return 43;
+        }
+
+        [Test]
+        public void Span_params_should_append_without_changing_rules()
+        {
+            var providers = new Rules.DynamicRegistrationProvider[]
+            {
+                static (_, _) => null,
+                static (_, _) => null
+            };
+
+            var rules = Rules.Default.WithDynamicRegistrations(providers.AsSpan());
+
+            Assert.That(rules.DynamicRegistrationProviders, Is.EqualTo(providers));
+            Assert.That(rules.DynamicRegistrationFlags, Is.EqualTo(new[]
+            {
+                Rules.DefaultDynamicRegistrationFlags,
+                Rules.DefaultDynamicRegistrationFlags
+            }));
+            Assert.That(ArrayTools.Append(new[] { 1 }, new[] { 2, 3 }.AsSpan()), Is.EqualTo(new[] { 1, 2, 3 }));
         }
 
         [Test]
