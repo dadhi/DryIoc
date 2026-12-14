@@ -4,7 +4,7 @@
 
     <Product>DryIoc</Product>
 
-    <VersionPrefix>6.0.0</VersionPrefix>
+    <VersionPrefix>6.0.1</VersionPrefix>
     <VersionSuffix></VersionSuffix>
 
     <AssemblyName>$(Product)</AssemblyName>
@@ -19,6 +19,12 @@
     <PackageTags>IoC Container Inversion-of-Control DI Dependency-Injection DRY Service-Provider Factory FastExpressionCompiler ImTools</PackageTags>
     <PackageReleaseNotes>
       <![CDATA[
+## v6.0.1 Bug-fix release
+
+- #733 Regression in 6.0.0: RegisterInitializer retains its target after container disposal
+- #732 V6: CompileTimeDI folder in consumer project
+
+
 ## v6.0.0 Major feature release
 
 ### Bird view

@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd">
     <metadata minClientVersion="3.3.0">
         <id>DryIoc.Internal</id>
-        <version>6.0.0</version>
+        <version>6.0.1</version>
         <authors>Maksim Volkau</authors>
         <copyright>Copyright © 2013-2026 Maksim Volkau</copyright>
         <projectUrl>https://github.com/dadhi/DryIoc</projectUrl>
@@ -15,6 +15,12 @@
         <readme>readme.md</readme>
         <releaseNotes>
 <![CDATA[
+## v6.0.1 Bug-fix release
+
+- #733 Regression in 6.0.0: RegisterInitializer retains its target after container disposal
+- #732 V6: CompileTimeDI folder in consumer project
+
+
 ## v6.0.0 Major feature release
 
 ### Bird view

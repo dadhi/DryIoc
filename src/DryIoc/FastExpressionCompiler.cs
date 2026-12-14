@@ -47,7 +47,7 @@ namespace DryIoc.FastExpressionCompiler
     using PE = System.Linq.Expressions.ParameterExpression;
 #endif
     using DryIoc.ImTools;
-    using static DryIoc.ImTools.SmallMap4;
+    using static DryIoc.ImTools.SmallMap;
     using System;
     using System.Collections;
     using System.Collections.Generic;
@@ -651,19 +651,13 @@ namespace DryIoc.FastExpressionCompiler
             /// <summary>Tracks the use of the variables in the blocks stack per variable, 
             /// (uint) contains (ushort) BlockIndex in the upper bits and (ushort) VarIndex in the lower bits.
             /// to determine if variable is the local variable and in what block it's defined</summary>
-            private SmallMap4<PE, SmallList4<uint>,
-                RefEq<PE>, SmallMap4.SingleArrayEntries<PE, SmallList4<uint>, RefEq<PE>>
-                > _varInBlockMap;
+            private SmallMap4<PE, SmallList4<uint>, RefEq<PE>> _varInBlockMap;
 
             /// The map of inlined invocations collected in TryCollect and then used in TryEmit
-            internal SmallMap4<InvocationExpression, Expression, RefEq<InvocationExpression>,
-                SmallMap4.SingleArrayEntries<InvocationExpression, Expression, RefEq<InvocationExpression>>
-                > InlinedLambdaInvocationMap;
+            internal SmallMap4<InvocationExpression, Expression, RefEq<InvocationExpression>> InlinedLambdaInvocationMap;
 
             /// New or Call expressions containing the complex expression, e.g. inlined Lambda Invoke or Try with Finally
-            internal SmallMap4<Expression, NoValue, RefEq<Expression>,
-                SmallMap4.SingleArrayEntries<Expression, NoValue, RefEq<Expression>>
-                > ArgsContainingComplexExpression;
+            internal SmallSet4<Expression, RefEq<Expression>> ArgsContainingComplexExpression;
 
             internal bool HasComplexExpression;
 
@@ -672,9 +666,7 @@ namespace DryIoc.FastExpressionCompiler
 
             /// Tracks of how many gotos, labels referencing the specific target, they may be the same gotos expression,
             /// because the gotos may be reused multiple times in the big expression
-            internal SmallMap4<object, (ushort, ushort), RefEq<object>,
-                SmallMap4.SingleArrayEntries<object, (ushort, ushort), RefEq<object>>
-                > TargetToGotosAndLabels;
+            internal SmallMap4<object, (ushort, ushort), RefEq<object>> TargetToGotosAndLabels;
 
             /// This is required because we have the return from the nested lambda expression,
             /// and when inlined in the parent lambda it is no longer the return but just a jump to the label.
@@ -853,14 +845,14 @@ namespace DryIoc.FastExpressionCompiler
             [MethodImpl((MethodImplOptions)256)]
             public bool IsLocalVar(ParameterExpression varParamExpr)
             {
-                ref var blocks = ref _varInBlockMap.TryGetValueRefUnsafe(varParamExpr, out var found);
+                ref var blocks = ref _varInBlockMap.TryGetValueRef(varParamExpr, out var found);
                 return found && blocks.Count != 0;
             }
 
             [MethodImpl((MethodImplOptions)256)]
             public int GetDefinedLocalVarOrDefault(ParameterExpression varParamExpr)
             {
-                ref var blocks = ref _varInBlockMap.TryGetValueRefUnsafe(varParamExpr, out var found);
+                ref var blocks = ref _varInBlockMap.TryGetValueRef(varParamExpr, out var found);
                 return found && blocks.Count != 0 // rare case with the block count 0 may occur when we collected the block and vars, but not yet defined the variable for it
                     ? (int)(blocks.GetLastSurePresentItem() & ushort.MaxValue)
                     : -1;
@@ -1254,7 +1246,7 @@ namespace DryIoc.FastExpressionCompiler
                             if (hasComplexExpression)
                             {
                                 closure.HasComplexExpression = true;
-                                closure.ArgsContainingComplexExpression.AddOrGetValueRef(callExpr, out _);
+                                closure.ArgsContainingComplexExpression.Add(callExpr);
                             }
                             return r;
                         }
@@ -1291,7 +1283,7 @@ namespace DryIoc.FastExpressionCompiler
                             if (hasComplexExpression)
                             {
                                 closure.HasComplexExpression = true;
-                                closure.ArgsContainingComplexExpression.AddOrGetValueRef(newExpr, out _);
+                                closure.ArgsContainingComplexExpression.Add(newExpr);
                             }
 
                             return r;
@@ -2185,8 +2177,7 @@ namespace DryIoc.FastExpressionCompiler
                                             statementExprs[i + 1] is LabelExpression label && label.Target == gt.Target)
                                         {
                                             // But we cannot use the return pattern and eliminate the target label if we have more gotos referencing it, see #430
-                                            var (gotos, labels) = closure.TargetToGotosAndLabels.TryGetValueRefUnsafe(label.Target, out var found);
-                                            if (found && gotos <= labels)
+                                            if (closure.TargetToGotosAndLabels.TryGetValue(label.Target, out var gl) && gl.Item1 <= gl.Item2)
                                             {
                                                 if ((parent & ParentFlags.TryCatch) != 0)
                                                 {
@@ -2324,7 +2315,7 @@ namespace DryIoc.FastExpressionCompiler
                     }
                     else
                     {
-                        if (!closure.ArgsContainingComplexExpression.ContainsKey(newExpr))
+                        if (!closure.ArgsContainingComplexExpression.Contains(newExpr))
                         {
                             for (var i = 0; i < argCount; ++i)
                                 if (!TryEmit(argExprs.GetArgument(i), paramExprs, il, ref closure, setup, parent, pars[i].ParameterType.IsByRef ? i : -1))
@@ -4723,7 +4714,7 @@ namespace DryIoc.FastExpressionCompiler
 #else
                     var callArgs = callExpr.Arguments;
 #endif
-                    if (!closure.ArgsContainingComplexExpression.ContainsKey(callExpr))
+                    if (!closure.ArgsContainingComplexExpression.Contains(callExpr))
                     {
                         if (loadObjByAddress)
                             EmitStoreAndLoadLocalVariableAddress(il, objExpr.Type);
@@ -6906,9 +6897,7 @@ namespace DryIoc.FastExpressionCompiler
 
 #if DEBUG_INFO_LOCAL_VARIABLE_USAGE
         [ThreadStatic]
-        public static SmallMap4<Type, int, RefEq<Type>,
-            SmallMap4.SingleArrayEntries<Type, int, RefEq<Type>>
-            > LocalVarUsage;
+        public static SmallMap4<Type, int, RefEq<Type>> LocalVarUsage;
 #endif
         // todo: @perf add the map of the used local variables that can be reused, e.g. we are getting the variable used in the local scope but then we may return them into POOL and reuse (many of int variable can be reuses, say for indexes)
         /// <summary>Efficiently returns the next variable index, hopefully without unnecessary allocations.</summary>

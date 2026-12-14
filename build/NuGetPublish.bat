@@ -4,21 +4,21 @@ set PACKAGES=..\.dist\packages
 set SOURCE=https://api.nuget.org/v3/index.json
 set /p APIKEY=<"..\..\ApiKey.txt"
 
-dotnet nuget push "%PACKAGES%\DryIoc.dll.6.0.0.nupkg" -k %APIKEY% -s %SOURCE%
-dotnet nuget push "%PACKAGES%\DryIoc.6.0.0.nupkg" -k %APIKEY% -s %SOURCE%
-dotnet nuget push "%PACKAGES%\DryIoc.Internal.6.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+dotnet nuget push "%PACKAGES%\DryIoc.dll.6.0.1.nupkg" -k %APIKEY% -s %SOURCE%
+dotnet nuget push "%PACKAGES%\DryIoc.6.0.1.nupkg" -k %APIKEY% -s %SOURCE%
+dotnet nuget push "%PACKAGES%\DryIoc.Internal.6.0.1.nupkg" -k %APIKEY% -s %SOURCE%
 
-dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.DependencyInjection.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
-dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.DependencyInjection.src.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.DependencyInjection.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.DependencyInjection.src.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
 @REM  dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.DependencyInjection.AspNetCore2_1.3.0.3.nupkg" -k %APIKEY% -s %SOURCE%
 
 rem dotnet nuget push "%PACKAGES%\DryIoc.Microsoft.Hosting.1.0.0-preview-01.nupkg" -k %APIKEY% -s %SOURCE%
 
-dotnet nuget push "%PACKAGES%\DryIocAttributes.dll.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
-dotnet nuget push "%PACKAGES%\DryIocAttributes.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIocAttributes.dll.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIocAttributes.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
 
-dotnet nuget push "%PACKAGES%\DryIoc.MefAttributedModel.dll.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
-dotnet nuget push "%PACKAGES%\DryIoc.MefAttributedModel.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIoc.MefAttributedModel.dll.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
+@REM  dotnet nuget push "%PACKAGES%\DryIoc.MefAttributedModel.8.0.0.nupkg" -k %APIKEY% -s %SOURCE%
 
 rem dotnet nuget push "%PACKAGES%\DryIoc.CommonServiceLocator.dll.4.0.0.nupkg" -k %APIKEY% -s %SOURCE%
 rem dotnet nuget push "%PACKAGES%\DryIoc.CommonServiceLocator.4.0.0.nupkg" -k %APIKEY% -s %SOURCE%

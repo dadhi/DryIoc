@@ -627,24 +627,66 @@ public partial class Container : IContainer
         if (unwrappedType != null & unwrappedType != typeof(void)) // accounting for the resolved action GH#114
             requiredItemType = unwrappedType;
 
-        var items = GetAllServiceFactoriesExcludingFallback(requiredItemType)
-            .Map(requiredServiceType, static (t, f) => new ServiceRegistrationInfo(f.Value, t, f.Key));
+        SmallList8<ServiceRegistrationInfo> allItems = default;
 
-        ServiceRegistrationInfo[] openGenericItems = null;
+        var excludeKeyed = serviceKey == null && Rules.ExcludeKeyedServicesFromCollection && !WrappersSupport.ExposesServiceKey(serviceType);
+        var d = preResolveParent.GetServiceDetails();
+        var metadataKey = d.MetadataKey;
+        var metadata = d.Metadata;
+        var checkMetadata = metadataKey != null | metadata != null;
+
+        // Exclude composite parent service from items, skip decorators
+        var parent = preResolveParent;
+        if (parent.FactoryType != FactoryType.Service)
+            parent = parent.FirstOrDefault(static p => p.FactoryType == FactoryType.Service) ?? Request.Empty;
+        var excludeParentId = !parent.IsEmpty && parent.ActualServiceType == requiredItemType ? parent.FactoryID : -1;
+
+        var directFactories = GetAllServiceFactoriesExcludingFallback(requiredItemType);
+        for (var i = 0; i < directFactories.Length; ++i)
+        {
+            var f = directFactories[i];
+            if (excludeParentId != -1 && f.Value.FactoryID == excludeParentId)
+                continue;
+            if (serviceKey != null ? !WrappersSupport.MatchCollectionServiceKey(serviceKey, f.Key) : excludeKeyed && !WrappersSupport.IsNotKeyedItem(f.Key))
+                continue;
+            if (checkMetadata && !f.Value.Setup.MatchesMetadata(metadataKey, metadata))
+                continue;
+            allItems.Add(new ServiceRegistrationInfo(f.Value, requiredServiceType, f.Key));
+        }
+
         if (requiredItemType.IsClosedGeneric())
         {
             var requiredItemOpenGenericType = requiredItemType.GetGenericTypeDefinition();
-            openGenericItems = GetAllServiceFactoriesExcludingFallback(requiredItemOpenGenericType)
-                .Map(requiredItemOpenGenericType, requiredServiceType,
-                    static (gt, t, x) => new ServiceRegistrationInfo(x.Value, t, new ServiceKeyAndRequiredOpenGenericType(gt, x.Key)));
+            var openGenericFactories = GetAllServiceFactoriesExcludingFallback(requiredItemOpenGenericType);
+            for (var i = 0; i < openGenericFactories.Length; ++i)
+            {
+                var x = openGenericFactories[i];
+                if (checkMetadata && !x.Value.Setup.MatchesMetadata(metadataKey, metadata))
+                    continue;
+                var wrappedKey = new ServiceKeyAndRequiredOpenGenericType(requiredItemOpenGenericType, x.Key);
+                if (serviceKey != null ? !WrappersSupport.MatchCollectionServiceKey(serviceKey, wrappedKey) : excludeKeyed && !WrappersSupport.IsNotKeyedItem(wrappedKey))
+                    continue;
+                if (excludeParentId != -1 && x.Value.GeneratedFactories != null)
+                {
+                    var isCompositeParent = false;
+                    foreach (var gf in x.Value.GeneratedFactories.Enumerate())
+                        if (gf.Value.FactoryID == excludeParentId)
+                        {
+                            isCompositeParent = true;
+                            break;
+                        }
+                    if (isCompositeParent)
+                        continue;
+                }
+                allItems.Add(new ServiceRegistrationInfo(x.Value, requiredServiceType, wrappedKey));
+            }
         }
 
         // Append registered generic types with compatible variance,
         // e.g. for IHandler<in E> - IHandler<A> is compatible with IHandler<B> if B : A.
-        ServiceRegistrationInfo[] variantGenericItems = null;
         if (requiredItemType.IsGenericType && Rules.VariantGenericTypesInResolvedCollection)
         {
-            variantGenericItems = GetServiceRegistrations(requiredItemType,
+            var variantGenericItems = GetServiceRegistrations(requiredItemType,
                 static (ref Type reqItType, ref ServiceRegistrationInfo src, out ServiceRegistrationInfo res) =>
                 {
                     res = src;
@@ -653,71 +695,31 @@ public partial class Container : IContainer
                     if (res.OptionalServiceKey == null)
                         res.OptionalServiceKey = DefaultKey.Value;
                     return true;
-                })
-                .ToArrayOrSelf();
+                });
+            foreach (var vItem in variantGenericItems)
+            {
+                if (excludeParentId != -1 && vItem.Factory.FactoryID == excludeParentId)
+                    continue;
+                if (serviceKey != null ? !WrappersSupport.MatchCollectionServiceKey(serviceKey, vItem.OptionalServiceKey) : excludeKeyed && !WrappersSupport.IsNotKeyedItem(vItem.OptionalServiceKey))
+                    continue;
+                if (checkMetadata && !vItem.Factory.Setup.MatchesMetadata(metadataKey, metadata))
+                    continue;
+                allItems.Add(in vItem);
+            }
         }
-
-        if (serviceKey != null)
-        {
-            items = items.Match(serviceKey,
-                static (k, x) => WrappersSupport.MatchCollectionServiceKey(k, x.OptionalServiceKey));
-            if (openGenericItems != null && openGenericItems.Length != 0)
-                openGenericItems = openGenericItems.Match(serviceKey,
-                    static (k, x) => WrappersSupport.MatchCollectionServiceKey(k, x.OptionalServiceKey));
-            if (variantGenericItems != null && variantGenericItems.Length != 0)
-                variantGenericItems = variantGenericItems.Match(serviceKey,
-                    static (k, x) => WrappersSupport.MatchCollectionServiceKey(k, x.OptionalServiceKey));
-        }
-        else if (Rules.ExcludeKeyedServicesFromCollection && !WrappersSupport.ExposesServiceKey(serviceType))
-        {
-            items = items.Match(static x => WrappersSupport.IsNotKeyedItem(x.OptionalServiceKey));
-            if (openGenericItems != null && openGenericItems.Length != 0)
-                openGenericItems = openGenericItems.Match(static x => WrappersSupport.IsNotKeyedItem(x.OptionalServiceKey));
-            if (variantGenericItems != null && variantGenericItems.Length != 0)
-                variantGenericItems = variantGenericItems.Match(static x => WrappersSupport.IsNotKeyedItem(x.OptionalServiceKey));
-        }
-
-        var d = preResolveParent.GetServiceDetails();
-        var metadataKey = d.MetadataKey;
-        var metadata = d.Metadata;
-        if (metadataKey != null | metadata != null)
-        {
-            items = items.Match(metadataKey, metadata, static (mk, m, x) => x.Factory.Setup.MatchesMetadata(mk, m));
-            if (openGenericItems != null && openGenericItems.Length != 0)
-                openGenericItems = openGenericItems.Match(metadataKey, metadata, static (mk, m, x) => x.Factory.Setup.MatchesMetadata(mk, m));
-            if (variantGenericItems != null && variantGenericItems.Length != 0)
-                variantGenericItems = variantGenericItems.Match(metadataKey, metadata, static (mk, m, x) => x.Factory.Setup.MatchesMetadata(mk, m));
-        }
-
-        // Exclude composite parent service from items, skip decorators
-        var parent = preResolveParent;
-        if (parent.FactoryType != FactoryType.Service)
-            parent = parent.FirstOrDefault(static p => p.FactoryType == FactoryType.Service) ?? Request.Empty;
-
-        if (!parent.IsEmpty && parent.ActualServiceType == requiredItemType)
-        {
-            items = items.Match(parent.FactoryID, static (id, x) => x.Factory.FactoryID != id);
-            if (openGenericItems != null)
-                openGenericItems = openGenericItems.Match(parent.FactoryID,
-                    static (pfid, x) => x.Factory.GeneratedFactories?.ToArray().FindFirst(pfid, static (i, f) => f.Value.FactoryID == i) == null);
-            if (variantGenericItems != null)
-                variantGenericItems = variantGenericItems.Match(parent.FactoryID,
-                    static (pfid, x) => x.Factory.FactoryID != pfid);
-        }
-
-        var allItems = openGenericItems == null & variantGenericItems == null ? items
-            : variantGenericItems == null ? items.Append(openGenericItems)
-            : openGenericItems == null ? items.Append(variantGenericItems)
-            : items.Append(openGenericItems).Append(variantGenericItems);
 
         if (serviceKey != null && Rules.ExcludeKeyedServicesFromCollection)
-            allItems = WrappersSupport.DropAnyKeyItemsIfKeyIsMatchedExactly(serviceKey, allItems);
+            WrappersSupport.DropAnyKeyItemsIfKeyIsMatchedExactly(serviceKey, ref allItems);
+
+        allItems.Sort(default(WrappersSupport.RegistrationOrderCompare));
 
         var multipleSameServiceKeySupport = Rules.HasMultipleSameServiceKeyForTheServiceType;
 
         // Resolve in the registration order
-        foreach (var item in allItems.OrderBy(static x => x.FactoryRegistrationOrder))
+        var itemCount = allItems.Count;
+        for (var i = 0; i < itemCount; ++i)
         {
+            var item = allItems.GetSurePresentRef(i);
             var itemServiceKey = WrappersSupport.EnsureItemKeyCanBeMatched(serviceKey, item.OptionalServiceKey, multipleSameServiceKeySupport);
 
             var service = Resolve(serviceType, itemServiceKey,
@@ -1533,20 +1535,13 @@ public partial class Container : IContainer
         if (requiredServiceType != serviceType)
             decorators = Container.MergeSortedByLatestOrderOrRegistration(decorators, GetDecoratorFactoriesOrDefault(requiredServiceType));
 
-        // Define the list of ids for the already applied decorators
-        int[] appliedDecoratorIDs = null;
-        if (!decorators.IsNullOrEmpty()) // todo: @perf check earlier for `p.DirectParent.IsEmpty && p.DirectParent.FactoryType != FactoryType.Service` to avoid method calling and check inside
+        // Collect already-applied decorator IDs on the stack (zero heap alloc for up to 8 applied decorators).
+        SmallSet8<int, IntEq> appliedDecoratorIDs = default;
+        var hasPopulatedAppliedIDs = false;
+        if (!decorators.IsNullOrEmpty())
         {
-            appliedDecoratorIDs = GetAppliedDecoratorIDs(request);
-            if (appliedDecoratorIDs.Length != 0)
-                decorators = decorators.Match(appliedDecoratorIDs, (ids, d) =>
-                {
-                    var id = d.FactoryID;
-                    for (var i = 0; i < ids.Length; ++i)
-                        if (id == ids[i])
-                            return false;
-                    return true;
-                });
+            PopulateAppliedDecoratorIDs(request, ref appliedDecoratorIDs);
+            hasPopulatedAppliedIDs = true;
         }
 
         // Append open-generic decorators
@@ -1572,53 +1567,67 @@ public partial class Container : IContainer
             genericDecorators = Container.MergeSortedByLatestOrderOrRegistration(genericDecorators,
                 typeArgDecorators.Match(request, static (r, d) => d.CheckCondition(r)));
 
-        // Filter out already applied generic decorators
-        // And combine with rest of decorators
+        // Filter out already applied generic decorators and combine with rest of decorators
         if (!genericDecorators.IsNullOrEmpty())
         {
-            appliedDecoratorIDs = appliedDecoratorIDs ?? GetAppliedDecoratorIDs(request);
-            if (!appliedDecoratorIDs.IsNullOrEmpty())
+            if (!hasPopulatedAppliedIDs)
             {
-                genericDecorators = genericDecorators.Match(appliedDecoratorIDs,
-                    static (appliedDecIds, d) =>
+                PopulateAppliedDecoratorIDs(request, ref appliedDecoratorIDs);
+                hasPopulatedAppliedIDs = true;
+            }
+
+            SmallList8<Factory> closedGenericDecorators = default;
+            var hasAppliedGeneric = appliedDecoratorIDs.Count != 0;
+            for (var i = 0; i < genericDecorators.Length; ++i)
+            {
+                var gd = genericDecorators[i];
+                var generatedFactories = gd.GeneratedFactories;
+                if (hasAppliedGeneric)
+                {
+                    if (generatedFactories == null)
                     {
-                        var generatedFactories = d.GeneratedFactories;
-                        if (generatedFactories == null)
-                            return appliedDecIds.IndexOf(d.FactoryID) == -1;
-
+                        if (appliedDecoratorIDs.Contains(gd.FactoryID))
+                            continue;
+                    }
+                    else
+                    {
+                        var alreadyApplied = false;
                         foreach (var entry in generatedFactories.Enumerate())
-                            if (appliedDecIds.IndexOf(entry.Value.FactoryID) != -1)
-                                return false;
+                            if (appliedDecoratorIDs.Contains(entry.Value.FactoryID))
+                            {
+                                alreadyApplied = true;
+                                break;
+                            }
+                        if (alreadyApplied)
+                            continue;
+                    }
+                }
 
-                        return true;
-                    });
+                var closed = generatedFactories == null ? gd : gd.GetGeneratedFactoryOrDefault(request, ifErrorReturnDefault: true);
+                if (closed != null)
+                    closedGenericDecorators.Add(in closed);
             }
 
-            // Generate closed-generic versions
-            if (!genericDecorators.IsNullOrEmpty())
-            {
-                genericDecorators = genericDecorators
-                    .Map(request, static (r, d) => d.GeneratedFactories == null ? d : d.GetGeneratedFactoryOrDefault(r, ifErrorReturnDefault: true))
-                    .Match(static d => d != null);
-                decorators = Container.MergeSortedByLatestOrderOrRegistration(decorators, genericDecorators);
-            }
+            if (closedGenericDecorators.Count != 0)
+                decorators = Container.MergeSortedByLatestOrderOrRegistration(decorators, closedGenericDecorators.ToArray());
         }
 
-        // Filter out the recursive decorators by doing the same recursive check
-        // that Request.WithResolvedFactory does. Fixes: #267
-        if (!decorators.IsNullOrEmpty())
-            decorators = decorators.Match(request, static (r, d) => !r.HasRecursiveParent(d.FactoryID));
-
-        // Return earlier if no decorators or every decorator was filtered out
+        // Return earlier if no decorators
         if (decorators.IsNullOrEmpty())
             return null;
 
         // Select the first decorator without condition or the one which matches the condition
-        // Iterate over all decorators and prevent caching if any of them has the condition,
+        // Iterate over all non-applied, non-recursive decorators and prevent caching if any of them has the condition,
         // because no matter if condition is true or false, we need a fresh chain of decorators
         Factory firstMatchingDecorator = null;
-        foreach (var d in decorators)
+        var hasApplied = appliedDecoratorIDs.Count != 0;
+        for (var i = 0; i < decorators.Length; ++i)
         {
+            var d = decorators[i];
+            var factoryId = d.FactoryID;
+            if ((hasApplied && appliedDecoratorIDs.Contains(factoryId)) || request.HasRecursiveParent(factoryId))
+                continue;
+
             var cond = d.Setup.Condition;
             if (cond != null || d.Setup.UseDecorateeReuse)
                 request.Flags |= RequestFlags.DoNotCacheExpression;
@@ -1639,14 +1648,12 @@ public partial class Container : IContainer
         return decoratorExpr;
     }
 
-    private static int[] GetAppliedDecoratorIDs(Request request)
+    private static void PopulateAppliedDecoratorIDs(Request request, ref SmallSet8<int, IntEq> appliedIDs)
     {
         var requestFactoryID = request.FactoryID;
-        var appliedIDs = Empty<int>();
         for (var p = request.DirectParent; !p.IsEmpty && p.FactoryType != FactoryType.Service; p = p.DirectParent)
             if (p.FactoryType == FactoryType.Decorator && p.DecoratedFactoryID == requestFactoryID)
-                appliedIDs = appliedIDs.Append(p.FactoryID);
-        return appliedIDs;
+                appliedIDs.Add(p.FactoryID);
     }
 
     /// <inheritdoc />
@@ -1831,6 +1838,18 @@ public partial class Container : IContainer
                 if (f.Key is not Registrator.AnyServiceKey && f.Key.Equals(serviceKey))
                     return new FactoriesEntry(LastDefaultKey, Factories.UpdateNonEmpty(keyFac, i));
             }
+
+            var ldk = LastDefaultKey;
+            if (serviceKey is DefaultKey dk)
+                ldk = ldk == null ? dk : dk.RegistrationOrder > ldk.RegistrationOrder ? dk : ldk;
+            return new FactoriesEntry(ldk, Factories.AppendToNonEmpty(keyFac));
+        }
+
+        public FactoriesEntry WithSureAbsent(Factory factory, object serviceKey)
+        {
+            var keyFac = KV.Of(serviceKey, factory);
+            if (Factories == null || Factories.Length == 0)
+                return new FactoriesEntry(serviceKey as DefaultKey, new[] { keyFac });
 
             var ldk = LastDefaultKey;
             if (serviceKey is DefaultKey dk)
@@ -2312,6 +2331,21 @@ public partial class Container : IContainer
             }
         }
 
+        // Wrapper used only inside promoted ImHashMap keyed caches so AnyServiceKey matches only AnyServiceKey by ResolutionKey.
+        private sealed class AnyServiceKeyCacheKey
+        {
+            public readonly object ResolutionKey;
+            public AnyServiceKeyCacheKey(object resolutionKey) => ResolutionKey = resolutionKey;
+            public override int GetHashCode() => ResolutionKey.GetHashCode();
+            public override bool Equals(object obj) =>
+                obj is AnyServiceKeyCacheKey other &&
+                (ReferenceEquals(ResolutionKey, other.ResolutionKey) || ResolutionKey.Equals(other.ResolutionKey));
+        }
+
+        [MethodImpl((MethodImplOptions)256)]
+        private static object ToCacheMapKey(object key) =>
+            key is Registrator.AnyServiceKey ak ? new AnyServiceKeyCacheKey(ak.ResolutionKey) : key;
+
         public static bool GetCachedKeyedFactoryOrDefault(ImHashMap<Type, object> rs,
             int serviceTypeHash, Type serviceType, object key, out KeyedFactoryCacheEntry result)
         {
@@ -2321,13 +2355,26 @@ public partial class Container : IContainer
             {
                 var entry = cache[serviceTypeHash & CACHE_SLOT_COUNT_MASK]?.GetEntryOrDefaultByReferenceEquals(serviceTypeHash, serviceType);
                 if (entry != null)
-                    for (var x = (KeyedFactoryCacheEntry)entry.Value; x != null && result == null; x = x.Rest)
-                        if (ReferenceEquals(x.Key, key))
-                            result = x;
-                        else if (CacheKeysEqual(x.Key, key))
-                            result = x;
+                {
+                    var v = entry.Value;
+                    if (v is KeyedFactoryCacheEntry list)
+                    {
+                        for (var x = list; x != null; x = x.Rest)
+                            if (ReferenceEquals(x.Key, key) || CacheKeysEqual(x.Key, key))
+                            {
+                                result = x;
+                                return true;
+                            }
+                        return false;
+                    }
+                    if (v is ImHashMap<object, KeyedFactoryCacheEntry> map)
+                    {
+                        result = map.GetValueOrDefault(ToCacheMapKey(key));
+                        return result != null;
+                    }
+                }
             }
-            return result != null;
+            return false;
         }
 
         // The AnyServiceKey.Equals matches any non-default key, which is wrong for the cache lookup, so the AnyKey is compared only with the AnyKey
@@ -2339,13 +2386,38 @@ public partial class Container : IContainer
 
         internal static object SetOrAddKeyedCacheFactory(object x, object k, object f)
         {
-            for (var entry = (KeyedFactoryCacheEntry)x; entry != null; entry = entry.Rest)
-                if (CacheKeysEqual(entry.Key, k))
+            if (x is ImHashMap<object, KeyedFactoryCacheEntry> map)
+            {
+                var mapKey = ToCacheMapKey(k);
+                var existing = map.GetValueOrDefault(mapKey);
+                if (existing != null)
+                {
+                    existing.Factory = f;
+                    return map;
+                }
+                return map.AddOrUpdate(mapKey, new KeyedFactoryCacheEntry(null, k, f));
+            }
+
+            var list = (KeyedFactoryCacheEntry)x;
+            var count = 0;
+            for (var entry = list; entry != null; entry = entry.Rest)
+            {
+                if (ReferenceEquals(entry.Key, k) || CacheKeysEqual(entry.Key, k))
                 {
                     entry.Factory = f;
                     return x;
                 }
-            return new KeyedFactoryCacheEntry((KeyedFactoryCacheEntry)x, k, f);
+                ++count;
+            }
+
+            // Keep 1..3 keys as a tiny linked list; promote at 4+ keys to lock-free ImHashMap for O(log N) hot Resolve.
+            if (count < 3)
+                return new KeyedFactoryCacheEntry(list, k, f);
+
+            var promoted = ImHashMap<object, KeyedFactoryCacheEntry>.Empty;
+            for (var entry = list; entry != null; entry = entry.Rest)
+                promoted = promoted.AddOrUpdate(ToCacheMapKey(entry.Key), new KeyedFactoryCacheEntry(null, entry.Key, entry.Factory));
+            return promoted.AddOrUpdate(ToCacheMapKey(k), new KeyedFactoryCacheEntry(null, k, f));
         }
 
         internal Registry(ImHashMap<Type, object> services) => Services = services;
@@ -3018,8 +3090,9 @@ public partial class Container : IContainer
             Factory factory, int serviceTypeHash, Type serviceType, IfAlreadyRegistered ifAlreadyRegistered, object serviceKey)
         {
             var services = r == null ? registryOrServices : r.Services;
+            var oldMapEntry = services.GetEntryOrDefaultByReferenceEquals(serviceTypeHash, serviceType);
+            object oldEntry = oldMapEntry?.Value;
             object newEntry = null;
-            var oldEntry = services.GetValueOrDefaultByReferenceEquals(serviceTypeHash, serviceType);
             if (oldEntry != null)
             {
                 switch (ifAlreadyRegistered)
@@ -3039,7 +3112,7 @@ public partial class Container : IContainer
                         // case IfAlreadyRegistered.AppendNewImplementation:
 
                         if (oldEntry is Factory factoryToKeep)
-                            newEntry = FactoriesEntry.Empty.WithDefault(factoryToKeep, DefaultKey.Value).With(factory, serviceKey);
+                            newEntry = FactoriesEntry.Empty.WithDefault(factoryToKeep, DefaultKey.Value).WithSureAbsent(factory, serviceKey);
                         else
                         {
                             var oldFacs = (FactoriesEntry)oldEntry;
@@ -3050,7 +3123,7 @@ public partial class Container : IContainer
                                     Throw.It(Error.UnableToRegisterDuplicateKey, serviceKey, oldFac.Key, oldFac.Value);
                                 return registryOrServices; // keep the old registry only for the explicit .Keep case
                             }
-                            newEntry = oldFacs.With(factory, serviceKey);
+                            newEntry = oldFacs.WithSureAbsent(factory, serviceKey);
                         }
                         break;
                 }
@@ -3059,7 +3132,9 @@ public partial class Container : IContainer
             if (newEntry == null)
                 newEntry = FactoriesEntry.Empty.With(factory, serviceKey);
 
-            var newServices = services.AddOrUpdate(serviceTypeHash, serviceType, newEntry);
+            var newServices = oldMapEntry != null
+                ? services.ReplaceEntry(oldMapEntry, ImHashMap.Entry(serviceTypeHash, serviceType, newEntry))
+                : services.AddOrUpdate(serviceTypeHash, serviceType, newEntry);
             if (r == null)
                 return newServices;
 
@@ -5565,16 +5640,49 @@ public static class WrappersSupport
         var details = request.GetServiceDetails();
         var requiredItemType = container.GetWrappedType(serviceType, details.RequiredServiceType);
 
-        var items = container.GetAllServiceFactoriesExcludingFallback(requiredItemType)
-            .Map(requiredItemType, static (t, x) => new ServiceRegistrationInfo(x.Value, t, x.Key));
+        // Composite pattern support: filter out composite parent service skip wrappers and decorators
+        var parent = request.Parent;
+        if (parent.FactoryType != FactoryType.Service)
+            parent = parent.FirstOrDefault(static p => p.FactoryType == FactoryType.Service) ?? Request.Empty;
+        var excludeParentId = !parent.IsEmpty && parent.ActualServiceType == requiredItemType ? parent.FactoryID : -1;
+
+        var serviceKey = details.ServiceKey;
+        var excludeKeyed = serviceKey == null && rules.ExcludeKeyedServicesFromCollection && !ExposesServiceKey(serviceType);
+        var metadataKey = details.MetadataKey;
+        var metadata = details.Metadata;
+        var checkMetadata = metadataKey != null | metadata != null;
+
+        SmallList8<ServiceRegistrationInfo> items = default;
+        var directFactories = container.GetAllServiceFactoriesExcludingFallback(requiredItemType);
+        for (var i = 0; i < directFactories.Length; ++i)
+        {
+            var x = directFactories[i];
+            if (excludeParentId != -1 && x.Value.FactoryID == excludeParentId)
+                continue;
+            if (serviceKey != null ? !MatchCollectionServiceKey(serviceKey, x.Key) : excludeKeyed && !IsNotKeyedItem(x.Key))
+                continue;
+            if (checkMetadata && !x.Value.Setup.MatchesMetadata(metadataKey, metadata))
+                continue;
+            items.Add(new ServiceRegistrationInfo(x.Value, requiredItemType, x.Key));
+        }
 
         if (requiredItemType.IsClosedGeneric())
         {
             var requiredItemOpenGenericType = requiredItemType.GetGenericTypeDefinition();
-            var openGenericItems = container.GetAllServiceFactoriesExcludingFallback(requiredItemOpenGenericType)
-                .Map(requiredItemOpenGenericType, requiredItemType,
-                    static (gt, t, f) => new ServiceRegistrationInfo(f.Value, t, new ServiceKeyAndRequiredOpenGenericType(gt, f.Key)));
-            items = items.Append(openGenericItems);
+            var openGenericFactories = container.GetAllServiceFactoriesExcludingFallback(requiredItemOpenGenericType);
+            for (var i = 0; i < openGenericFactories.Length; ++i)
+            {
+                var f = openGenericFactories[i];
+                if (checkMetadata && !f.Value.Setup.MatchesMetadata(metadataKey, metadata))
+                    continue;
+                var wrappedKey = new ServiceKeyAndRequiredOpenGenericType(requiredItemOpenGenericType, f.Key);
+                if (serviceKey != null ? !MatchCollectionServiceKey(serviceKey, wrappedKey) : excludeKeyed && !IsNotKeyedItem(wrappedKey))
+                    continue;
+                if (excludeParentId != -1 && (f.Value.FactoryID == excludeParentId ||
+                    f.Value.GeneratedFactories?.Enumerate().FindFirst(excludeParentId, static (fid, gf) => gf.Value.FactoryID == fid) != null))
+                    continue;
+                items.Add(new ServiceRegistrationInfo(f.Value, requiredItemType, wrappedKey));
+            }
         }
 
         // Append registered generic types with compatible variance,
@@ -5591,53 +5699,36 @@ public static class WrappersSupport
                         res.OptionalServiceKey = DefaultKey.Value;
                     return true;
                 });
-            items = items.Append(variantGenericItems);
+            foreach (var vItem in variantGenericItems)
+            {
+                if (excludeParentId != -1 && (vItem.Factory.FactoryID == excludeParentId ||
+                    vItem.Factory.GeneratedFactories?.Enumerate().FindFirst(excludeParentId, static (fid, gf) => gf.Value.FactoryID == fid) != null))
+                    continue;
+                if (serviceKey != null ? !MatchCollectionServiceKey(serviceKey, vItem.OptionalServiceKey) : excludeKeyed && !IsNotKeyedItem(vItem.OptionalServiceKey))
+                    continue;
+                if (checkMetadata && !vItem.Factory.Setup.MatchesMetadata(metadataKey, metadata))
+                    continue;
+                items.Add(in vItem);
+            }
         }
-
-        // Composite pattern support: filter out composite parent service skip wrappers and decorators
-        var parent = request.Parent;
-        if (parent.FactoryType != FactoryType.Service)
-            parent = parent.FirstOrDefault(static p => p.FactoryType == FactoryType.Service) ?? Request.Empty;
-
-        // check fast for the parent of the same type
-        if (!parent.IsEmpty && parent.ActualServiceType == requiredItemType)
-        {
-            items = items.Match(parent.FactoryID, static (pfid, x) => x.Factory.FactoryID != pfid); // todo: @perf replace the Match with the in-place replacement with the `null` without reallocating the arrays
-            if (requiredItemType.IsGenericType)
-                items = items.Match(parent.FactoryID,
-                    static (pfid, x) => x.Factory.GeneratedFactories?.Enumerate()
-                        .FindFirst(pfid, static (fid, f) => f.Value.FactoryID == fid) == null);
-        }
-
-        // Return collection of items matched the specified key.
-        var serviceKey = details.ServiceKey;
-        if (serviceKey != null)
-            items = items.Match(serviceKey,
-                static (key, x) => MatchCollectionServiceKey(key, x.OptionalServiceKey));
-        else if (rules.ExcludeKeyedServicesFromCollection && !ExposesServiceKey(serviceType))
-            items = items.Match(static x => IsNotKeyedItem(x.OptionalServiceKey));
 
         if (serviceKey != null && rules.ExcludeKeyedServicesFromCollection)
-            items = DropAnyKeyItemsIfKeyIsMatchedExactly(serviceKey, items);
+            DropAnyKeyItemsIfKeyIsMatchedExactly(serviceKey, ref items);
 
-        var metadataKey = details.MetadataKey;
-        var metadata = details.Metadata;
-        if (metadataKey != null | metadata != null)
-            items = items.Match(metadataKey, metadata, static (mk, m, x) => x.Factory.Setup.MatchesMetadata(mk, m));
-
-        if (items.IsNullOrEmpty())
+        var itemCount = items.Count;
+        if (itemCount == 0)
             return NewArrayInit(serviceType, Empty<Expression>());
 
-        // todo: @perf replace explicit Sort with the insertion of the resolved expressions (which may be less than items) in the right position
-        Array.Sort(items); // to resolve the items in order of registration
+        items.Sort(default(DefaultCompare<ServiceRegistrationInfo>));
 
-        var itemExprs = new Expression[items.Length];
+        var itemExprs = new Expression[itemCount];
         var itemExprIndex = 0;
 
         var multipleSameServiceKeySupport = rules.HasMultipleSameServiceKeyForTheServiceType;
 
-        foreach (var item in items)
+        for (var i = 0; i < itemCount; ++i)
         {
+            var item = items.GetSurePresentRef(i);
             var itemServiceKey = EnsureItemKeyCanBeMatched(serviceKey, item.OptionalServiceKey, multipleSameServiceKeySupport);
 
             requiredItemType = item.ServiceType;
@@ -5659,6 +5750,26 @@ public static class WrappersSupport
             Array.Resize(ref itemExprs, itemExprIndex);
 
         return NewArrayInit(serviceType, itemExprs);
+    }
+
+    internal struct RegistrationOrderCompare : ICompare<ServiceRegistrationInfo>
+    {
+        [MethodImpl((MethodImplOptions)256)]
+        public int Compare(in ServiceRegistrationInfo x, in ServiceRegistrationInfo y) =>
+            x.FactoryRegistrationOrder - y.FactoryRegistrationOrder;
+    }
+
+    internal static void DropAnyKeyItemsIfKeyIsMatchedExactly(object resolutionKey, ref SmallList8<ServiceRegistrationInfo> items)
+    {
+        var count = items.Count;
+        if (count < 2 || resolutionKey is Registrator.AnyServiceKey)
+            return;
+        var hasAny = false;
+        var hasExact = false;
+        for (var i = 0; i < count; ++i)
+            if (IsAnyKeyItem(items.GetSurePresentRef(i).OptionalServiceKey)) hasAny = true; else hasExact = true;
+        if (hasAny & hasExact)
+            items.FilterInPlace(static x => !IsAnyKeyItem(x.OptionalServiceKey));
     }
 
     // The exact key registrations take precedence over the AnyKey registration, as in MS.DI
@@ -17255,27 +17366,16 @@ public static class ReflectionTools
             results = new Type[interfaceCount];
         else
         {
-            Type baseBaseType = null;
-            List<Type> baseBaseTypes = null;
+            SmallList4<Type> baseBaseTypes = default;
             for (var bb = baseType.BaseType; bb != null && bb != typeof(object); bb = bb.BaseType)
-                if (baseBaseTypes != null)
-                    baseBaseTypes.Add(bb);
-                else if (baseBaseType != null)
-                    baseBaseTypes = new List<Type>(2) { baseBaseType, bb };
-                else
-                    baseBaseType = bb;
+                baseBaseTypes.Add(in bb);
 
-            if (baseBaseType == null)
+            if (baseBaseTypes.Count == 0)
                 results = new Type[interfaceCount + 1];
-            else if (baseBaseTypes != null)
-            {
-                results = new Type[interfaceCount + baseBaseTypes.Count + 1];
-                baseBaseTypes.CopyTo(results, interfaceCount + 1);
-            }
             else
             {
-                results = new Type[interfaceCount + 2];
-                results[interfaceCount + 1] = baseBaseType;
+                results = new Type[interfaceCount + baseBaseTypes.Count + 1];
+                baseBaseTypes.CopyToArray(results, interfaceCount + 1);
             }
             results[interfaceCount] = baseType;
         }
@@ -17308,16 +17408,16 @@ public static class ReflectionTools
             results = new Type[sourcePlusInterfaceCount + includingObjectType];
         else
         {
-            List<Type> baseBaseTypes = null; // todo: @perf optimize list away
+            SmallList4<Type> baseBaseTypes = default;
             for (var bb = baseType.BaseType; bb != null && bb != typeof(object); bb = bb.BaseType)
-                (baseBaseTypes ?? (baseBaseTypes = new List<Type>(2))).Add(bb);
+                baseBaseTypes.Add(in bb);
 
-            if (baseBaseTypes == null)
+            if (baseBaseTypes.Count == 0)
                 results = new Type[sourcePlusInterfaceCount + includingObjectType + 1];
             else
             {
                 results = new Type[sourcePlusInterfaceCount + includingObjectType + baseBaseTypes.Count + 1];
-                baseBaseTypes.CopyTo(results, sourcePlusInterfaceCount + 1);
+                baseBaseTypes.CopyToArray(results, sourcePlusInterfaceCount + 1);
             }
 
             results[sourcePlusInterfaceCount] = baseType;
