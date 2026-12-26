@@ -6281,7 +6281,7 @@ public sealed class Rules
             DryIoc.FactoryMethod.ConstructorWithResolvableArguments,
             made.Parameters.OverrideWith(parameters));
 
-        var newRules = rules.With(newMade);
+        var newRules = rules.WithReplacedMade(newMade);
 
         newRules._settings = (rules._settings
             | Settings.TrackingDisposableTransients
@@ -6414,7 +6414,7 @@ public sealed class Rules
         FactoryMethodSelector factoryMethod = null,
         ParameterSelector parameters = null,
         PropertiesAndFieldsSelector propertiesAndFields = null) =>
-        With(Made.Create(factoryMethod, parameters, propertiesAndFields, false));
+        WithReplacedMade(Made.Create(factoryMethod, parameters, propertiesAndFields, false));
 
     /// <summary>Returns a new instance of the rules with the Made composed out of
     /// provided factory method or previous one, parameters overriding the previous ones, propertiesAndFields overriding the previous ones.</summary>
@@ -6422,7 +6422,7 @@ public sealed class Rules
         FactoryMethodSelector factoryMethod = null,
         ParameterSelector parameters = null,
         PropertiesAndFieldsSelector propertiesAndFields = null) =>
-        With(Made.Create(factoryMethod ?? _made.FactoryMethodOrSelector,
+        WithReplacedMade(Made.Create(factoryMethod ?? _made.FactoryMethodOrSelector,
             _made.Parameters.OverrideWith(parameters),
             _made.PropertiesAndFields.OverrideWith(propertiesAndFields),
             false));
@@ -7210,8 +7210,17 @@ public sealed class Rules
         _serviceKeyToTypeIndex = serviceKeyToTypeIndex;
     }
 
-    /// <summary>Clones the Rules with the new Made.</summary>
-    public Rules With(Made newMade) =>
+    /// <summary>Returns a new instance of the rules with the specified <see cref="Made"/> merged into the current Made.
+    /// Non-null factory method, parameters, and properties/fields from <paramref name="made"/> replace the corresponding current values.
+    /// This is the same merge behavior as <see cref="With(Made, bool)"/> with the default <c>overrideRegistrationMade: false</c>,
+    /// so existing <c>With(Made.Of(...))</c> calls keep parameter and property selectors such as MEF <c>[Import]</c> handling.
+    /// To replace only the factory method while preserving the previous selectors, <see cref="WithOverride"/> is also available.</summary>
+    /// <param name="made">Made.Of rules to merge.</param>
+    /// <returns>New rules.</returns>
+    public Rules With(Made made) => With(made, overrideRegistrationMade: false);
+
+    /// <summary>Clones the Rules replacing Made without merging.</summary>
+    private Rules WithReplacedMade(Made newMade) =>
         new Rules(
             _settings, FactorySelector, DefaultReuse,
             newMade,
@@ -7221,7 +7230,7 @@ public sealed class Rules
             _serviceKeyToTypeIndex);
 
     /// <summary>Clones the Rules, with optionally cloning the `Made` part of the rules.</summary>
-    public Rules Clone(bool cloneMade = false) => With(cloneMade ? _made.Clone() : _made);
+    public Rules Clone(bool cloneMade = false) => WithReplacedMade(cloneMade ? _made.Clone() : _made);
 
     private Rules WithSettings(Settings newSettings)
     {
