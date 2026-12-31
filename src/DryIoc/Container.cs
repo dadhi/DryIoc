@@ -1328,9 +1328,15 @@ public partial class Container : IContainer
                 ? rules.FactorySelector(request, null, factories)
                 : null;
 
-        // Sort in registration order
+        // Sort in registration order.
+        // The array may be the registry array itself (Match returns it as-is when everything matches),
+        // so sort a private copy: sorting the shared array in place corrupts the registry
+        // when resolves run concurrently (GHIssue #743).
         if (factories.Length > 1)
+        {
+            factories = (KV<object, Factory>[])factories.Clone();
             Array.Sort(factories, _lastFactoryIDWinsComparer);
+        }
 
         var matchedFactories = factories.Match(request, details, static (r, d, x) => r.MatchFactoryConditionAndMetadata(d, x.Value));
         if (matchedFactories.Length > 1 && rules.ImplicitCheckForReuseMatchingScope)
